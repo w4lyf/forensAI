@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Optional: Dark mode background for a "Cyber/Forensic" feel */
+body {
+  background-color: #0f172a; /* Slate-900 */
+  color: white;
+}
