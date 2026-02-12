@@ -40,7 +40,7 @@ async def generate_bridge(
 
     # 4. WAIT LOOP (Long Polling)
     # We wait up to 60 seconds for the result to arrive via /result
-    for _ in range(3000): # 600 * 0.1s = 60 seconds
+    for _ in range(1500): # 600 * 0.1s = 60 seconds
         if current_job["result"]:
             print("[Gemini Bridge] Result found! Sending to React.")
             return Response(content=current_job["result"], media_type="image/png")

@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react'; // Added useRef
-import { Image as FabricImage, PencilBrush, Point } from 'fabric';
+import React, { useState, useEffect, useRef } from 'react';
+import { Image as FabricImage, ActiveSelection } from 'fabric';
 import { Download, FileJson, X } from 'lucide-react'; 
 
+import Login from './Login';
 import LeftSidebar from './components/LeftSidebar';
 import RightPanel from './components/RightPanel';
 import CanvasBoard from './components/CanvasBoard';
@@ -11,6 +12,10 @@ import CompareModal from './components/CompareModal';
 import { matchFaceInDatabase } from './api';
 
 function App() {
+  // --- AUTH STATE ---
+  const [isAuthenticated, setIsAuthenticated] = useState(false); // ------------------------------CHANGE THIS-----------------------
+
+  // --- APP STATE ---
   const [activeCategory, setActiveCategory] = useState('eyes');
   const [currentAssets, setCurrentAssets] = useState([]);
   const [canvasInstance, setCanvasInstance] = useState(null);
@@ -19,12 +24,69 @@ function App() {
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
   const [compareResults, setCompareResults] = useState([]);
   const [sketchSnapshot, setSketchSnapshot] = useState(null);
-  const [isScissorMode, setIsScissorMode] = useState(false);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
 
-  // NEW: Ref for hidden input
   const fileInputRef = useRef(null);
 
+  // ------------------------------------------------------------------
+  //  MOVED HOOKS UP: All useEffects must run BEFORE any return statement
+  // ------------------------------------------------------------------
+
+  // --- GLOBAL SHORTCUTS ---
+  useEffect(() => {
+    if (!canvasInstance) return;
+
+    const handleKeyDown = (e) => {
+      // Ignore if user is typing
+      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+
+      const active = canvasInstance.getActiveObject();
+
+      // A. CTRL + A (Select All)
+      if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
+        e.preventDefault();
+        const allObjects = canvasInstance.getObjects();
+        if (allObjects.length > 0) {
+          canvasInstance.discardActiveObject();
+          const sel = new ActiveSelection(allObjects, { canvas: canvasInstance });
+          canvasInstance.setActiveObject(sel);
+          canvasInstance.requestRenderAll();
+        }
+        return;
+      }
+
+      // B. DELETE / BACKSPACE
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const activeObjects = canvasInstance.getActiveObjects();
+        if (activeObjects.length > 0) {
+           canvasInstance.discardActiveObject(); 
+           activeObjects.forEach(obj => canvasInstance.remove(obj));
+           canvasInstance.requestRenderAll();
+        }
+        return;
+      }
+
+      // C. ARROWS
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        if (!active) return;
+        e.preventDefault();
+        const step = e.ctrlKey ? 1 : 5; 
+        switch (e.key) {
+          case 'ArrowUp': active.top -= step; break;
+          case 'ArrowDown': active.top += step; break;
+          case 'ArrowLeft': active.left -= step; break;
+          case 'ArrowRight': active.left += step; break;
+        }
+        active.setCoords(); 
+        canvasInstance.requestRenderAll();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [canvasInstance]);
+
+  // --- ASSET LOADING ---
   useEffect(() => {
     const countMap = { head: 10, eyes: 12, lips: 12, hair: 12, mustache: 12, nose: 12, more: 6, eyebrows: 12 }; 
     const count = countMap[activeCategory] || 0;
@@ -35,53 +97,7 @@ function App() {
     setCurrentAssets(loadedAssets);
   }, [activeCategory]);
 
-  useEffect(() => {
-     if (!canvasInstance) return;
-     const handlePathCreated = async (e) => {
-        if (!isScissorMode) return;
-        const path = e.path;
-        const pathCommands = path.path;
-        if (!pathCommands || pathCommands.length < 3) { canvasInstance.remove(path); return; }
-        const startCmd = pathCommands[0];
-        const endCmd = pathCommands[pathCommands.length - 1];
-        const startPoint = new Point(startCmd[startCmd.length - 2], startCmd[startCmd.length - 1]);
-        const endPoint = new Point(endCmd[endCmd.length - 2], endCmd[endCmd.length - 1]);
-        if (startPoint.distanceFrom(endPoint) > 50) { canvasInstance.remove(path); return; }
-        const objects = canvasInstance.getObjects();
-        const activeObj = objects.slice().reverse().find(o => o.visible && (o.type === 'image' || o.type === 'image/jpeg'));
-        if (!activeObj) { canvasInstance.remove(path); return; }
-        try {
-            const cloned = await activeObj.clone();
-            path.absolutePositioned = true;
-            cloned.clipPath = path;
-            const pathRect = path.getBoundingRect();
-            const imgRect = activeObj.getBoundingRect();
-            const dataURL = cloned.toDataURL({
-                left: pathRect.left - imgRect.left,
-                top: pathRect.top - imgRect.top,
-                width: pathRect.width,
-                height: pathRect.height,
-                format: 'png'
-            });
-            const newImg = await FabricImage.fromURL(dataURL);
-            newImg.set({
-                left: pathRect.left,
-                top: pathRect.top,
-                name: `${activeObj.name || 'part'}_cutout`,
-                perPixelTargetFind: true
-            });
-            canvasInstance.add(newImg);
-            canvasInstance.setActiveObject(newImg);
-            canvasInstance.remove(path);
-            setIsScissorMode(false);
-            canvasInstance.isDrawingMode = false;
-            canvasInstance.requestRenderAll();
-        } catch (err) { canvasInstance.remove(path); }
-     };
-     canvasInstance.on('path:created', handlePathCreated);
-     return () => { canvasInstance.off('path:created', handlePathCreated); };
-  }, [canvasInstance, isScissorMode]);
-
+  // --- HANDLERS ---
   const handleAddImage = async (imageUrl) => {
     if (!canvasInstance) return;
     try {
@@ -104,26 +120,12 @@ function App() {
     }
   };
 
-  const toggleScissorMode = () => {
-    if (!canvasInstance) return;
-    const newState = !isScissorMode;
-    setIsScissorMode(newState);
-    canvasInstance.isDrawingMode = newState;
-    if (newState) {
-      if (!canvasInstance.freeDrawingBrush) { canvasInstance.freeDrawingBrush = new PencilBrush(canvasInstance); }
-      canvasInstance.freeDrawingBrush.width = 2;
-      canvasInstance.freeDrawingBrush.color = 'black';
-      canvasInstance.freeDrawingBrush.strokeDashArray = [5, 5];
-      canvasInstance.discardActiveObject();
-      canvasInstance.requestRenderAll();
-    }
-  };
-
   const saveFile = (format) => {
     if (!canvasInstance) return;
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const filename = `forensic_sketch_${timestamp}`;
     let dataStr, exportName;
+
     if (format === 'png') {
       dataStr = canvasInstance.toDataURL({ format: 'png', quality: 1, multiplier: 2 });
       exportName = `${filename}.png`;
@@ -132,6 +134,7 @@ function App() {
       dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(json));
       exportName = `${filename}.forensic_sketch`;
     }
+    
     const downloadAnchorNode = document.createElement('a');
     downloadAnchorNode.setAttribute("href", dataStr);
     downloadAnchorNode.setAttribute("download", exportName);
@@ -145,6 +148,7 @@ function App() {
     if (!canvasInstance) return;
     const userConfirmed = window.confirm("Ready to run forensic matching?");
     if (!userConfirmed) return;
+
     try {
       const dataURL = canvasInstance.toDataURL({ format: 'png', multiplier: 2 });
       setSketchSnapshot(dataURL);
@@ -152,10 +156,12 @@ function App() {
       const matches = await matchFaceInDatabase(blob);
       setCompareResults(matches);
       setIsCompareModalOpen(true);
-    } catch (error) { alert("Error checking backend."); console.error(error); }
+    } catch (error) { 
+      alert("Error checking backend."); 
+      console.error(error); 
+    }
   };
 
-  // --- NEW: OPEN FILE LOGIC ---
   const triggerOpen = () => {
     if (fileInputRef.current) {
         fileInputRef.current.click();
@@ -172,15 +178,26 @@ function App() {
         const json = JSON.parse(e.target.result);
         await canvasInstance.loadFromJSON(json);
         canvasInstance.requestRenderAll();
-        event.target.value = null; // Reset input
-      } catch (error) {
-        console.error("Error loading project file:", error);
-        alert("Failed to load project. Ensure it is a valid .forensic_sketch file.");
+        event.target.value = null; 
+      } catch (error) { 
+        console.error(error); 
+        alert("Failed to load project."); 
       }
     };
     reader.readAsText(file);
   };
 
+  // ------------------------------------------------------------------
+  //  CONDITIONAL RENDER MOVED TO THE BOTTOM
+  // ------------------------------------------------------------------
+  
+  // If NOT authenticated, show Login. 
+  // IMPORTANT: This happens AFTER all hooks are declared.
+  if (!isAuthenticated) {
+    return <Login onLogin={() => setIsAuthenticated(true)} />;
+  }
+
+  // If Authenticated, show Main App
   return (
     <div className="flex h-screen w-screen bg-gray-50 overflow-hidden font-sans relative">
       
@@ -189,29 +206,31 @@ function App() {
         type="file" 
         ref={fileInputRef} 
         style={{ display: 'none' }} 
-        accept=".forensic_sketch,.json"
-        onChange={handleOpenFile}
+        accept=".forensic_sketch,.json" 
+        onChange={handleOpenFile} 
       />
-
+      
       <LeftSidebar activeCategory={activeCategory} setActiveCategory={setActiveCategory} />
-
+      
       <CompareModal 
-        isOpen={isCompareModalOpen}
-        onClose={() => setIsCompareModalOpen(false)}
-        sketchUrl={sketchSnapshot}
-        matches={compareResults}
+        isOpen={isCompareModalOpen} 
+        onClose={() => setIsCompareModalOpen(false)} 
+        sketchUrl={sketchSnapshot} 
+        matches={compareResults} 
       />
-
-      <AIChatPanel isOpen={isAIChatOpen} onClose={() => setIsAIChatOpen(false)} canvas={canvasInstance} />
+      
+      <AIChatPanel 
+        isOpen={isAIChatOpen} 
+        onClose={() => setIsAIChatOpen(false)} 
+        canvas={canvasInstance} 
+      />
 
       <div className="relative w-full h-full flex flex-col">
-       {(selectedObject || isScissorMode) && (
+       {selectedObject && (
          <EditorToolbar 
            canvas={canvasInstance} 
            onToggleAI={() => setIsAIChatOpen(!isAIChatOpen)}
            isAIChatOpen={isAIChatOpen}
-           onToggleScissor={toggleScissorMode}
-           isScissorActive={isScissorMode}
          />
        )}
        <CanvasBoard onCanvasReady={setCanvasInstance} onSelectionChange={setSelectedObject} />
@@ -222,12 +241,13 @@ function App() {
         assets={currentAssets} 
         onAssetClick={handleAddImage}
         onSaveClick={() => setIsSaveModalOpen(true)}
-        onOpenClick={triggerOpen} // CONNECTED HERE
+        onOpenClick={triggerOpen} 
         onResetClick={handleReset}
         onCompareClick={handleCompare}
         canvas={canvasInstance} 
       />
 
+      {/* Save Modal */}
       {isSaveModalOpen && (
         <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center backdrop-blur-sm">
           <div className="bg-white rounded-lg shadow-2xl p-6 w-96">

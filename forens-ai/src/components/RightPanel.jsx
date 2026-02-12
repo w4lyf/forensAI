@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Layers, Grid, ChevronRight, ChevronDown, Box, Image as FabricImage } from 'lucide-react';
+import { ActiveSelection } from 'fabric';
+import { Layers, Grid, ChevronRight, ChevronDown, Box, Image as ImageIcon } from 'lucide-react';
 
 const RightPanel = ({ 
   activeCategory, 
   assets, 
   onAssetClick, 
   onSaveClick, 
-  onOpenClick, // NEW PROP
+  onOpenClick, 
   onResetClick, 
   onCompareClick,
   canvas
@@ -18,26 +19,25 @@ const RightPanel = ({
   useEffect(() => {
     if (!canvas) return;
     const updateLayers = () => {
+      // Update Object List
       const objs = canvas.getObjects().slice().reverse();
       setCanvasObjects([...objs]);
-      const active = canvas.getActiveObject();
-      if (active) {
-        if (active.type === 'activeSelection') {
-           setSelectedIds(active._objects || []);
-        } else {
-           setSelectedIds([active]);
-        }
-      } else {
-        setSelectedIds([]);
-      }
+      
+      // Update Highlighted Selection
+      const selected = canvas.getActiveObjects(); // <--- FIX: Use getActiveObjects()
+      setSelectedIds(selected || []);
     };
+
     canvas.on('object:added', updateLayers);
     canvas.on('object:removed', updateLayers);
     canvas.on('object:modified', updateLayers);
     canvas.on('selection:created', updateLayers);
     canvas.on('selection:updated', updateLayers);
     canvas.on('selection:cleared', updateLayers);
+    
+    // Initial Sync
     updateLayers();
+
     return () => {
       canvas.off('object:added', updateLayers);
       canvas.off('object:removed', updateLayers);
@@ -48,19 +48,49 @@ const RightPanel = ({
     };
   }, [canvas]);
 
-  const handleLayerClick = (obj) => {
+  // --- FIXED LAYER CLICK HANDLER ---
+  const handleLayerClick = (e, obj) => {
     if (!canvas) return;
-    canvas.discardActiveObject();
-    canvas.setActiveObject(obj);
+
+    if (e.shiftKey) {
+        // 1. Get ALL currently selected objects (Array)
+        const currentSelection = canvas.getActiveObjects();
+        let newSelection = [];
+
+        // 2. Toggle Logic (Add/Remove)
+        if (currentSelection.includes(obj)) {
+             newSelection = currentSelection.filter(o => o !== obj);
+        } else {
+             newSelection = [...currentSelection, obj];
+        }
+
+        // 3. Reset & Apply New Selection
+        canvas.discardActiveObject(); 
+
+        if (newSelection.length > 0) {
+            if (newSelection.length === 1) {
+                // Single Item
+                canvas.setActiveObject(newSelection[0]);
+            } else {
+                // Multi-Selection Group
+                const sel = new ActiveSelection(newSelection, { canvas: canvas });
+                canvas.setActiveObject(sel);
+            }
+        }
+    } else {
+        // Standard Single Click
+        canvas.discardActiveObject();
+        canvas.setActiveObject(obj);
+    }
+    
     canvas.requestRenderAll();
   };
 
   return (
     <div className="w-96 bg-[#132F4C] flex flex-col h-full text-white border-l border-slate-700 shadow-xl z-20">
       
-      {/* Top Action Buttons */}
       <div className="flex justify-around p-4 border-b border-slate-600 bg-[#0f253e]">
-        <ActionButton label="OPEN" onClick={onOpenClick} /> {/* NEW BUTTON */}
+        <ActionButton label="OPEN" onClick={onOpenClick} />
         <ActionButton label="SAVE" onClick={onSaveClick} />
         <ActionButton label="RESET" onClick={onResetClick} />
         <ActionButton label="COMPARE" onClick={onCompareClick} />
@@ -111,7 +141,7 @@ const RightPanel = ({
                    key={i} 
                    obj={obj} 
                    isSelected={selectedIds.includes(obj)} 
-                   onClick={() => handleLayerClick(obj)}
+                   onClick={(e) => handleLayerClick(e, obj)}
                  />
                ))
              )}
@@ -129,9 +159,9 @@ const LayerItem = ({ obj, isSelected, onClick, depth = 0 }) => {
   const [expanded, setExpanded] = useState(true);
 
   return (
-    <div>
+    <div className={isSelected ? 'bg-blue-900/50' : ''}>
       <div 
-        onClick={(e) => { e.stopPropagation(); if (depth === 0) onClick(obj); }}
+        onClick={(e) => { e.stopPropagation(); if (depth === 0) onClick(e); }}
         className={`flex items-center p-2 rounded cursor-pointer text-sm select-none transition-colors border-b border-white/5 
           ${isSelected ? 'bg-blue-600 text-white' : 'hover:bg-[#1e4063] text-slate-300'}
           ${depth > 0 ? 'opacity-70 bg-[#0f253e]' : ''}
@@ -145,7 +175,7 @@ const LayerItem = ({ obj, isSelected, onClick, depth = 0 }) => {
             </button>
             )}
         </div>
-        {isGroup ? <Box size={14} className="mr-2 text-yellow-400"/> : <FabricImage size={14} className="mr-2 text-blue-300"/>}
+        {isGroup ? <Box size={14} className="mr-2 text-yellow-400"/> : <ImageIcon size={14} className="mr-2 text-blue-300"/>}
         <span className="truncate flex-1 font-mono text-xs">{displayName}</span>
       </div>
       {isGroup && expanded && obj._objects && (
